@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Фото на ёлку</title>
+<style>
+  :root { --gold:#ffd86b; --bg:#0b1536; --green:#1f9d55; }
+  * { box-sizing:border-box; margin:0; -webkit-tap-highlight-color:transparent; }
+  body {
+    min-height:100dvh; color:#fff; text-align:center; padding:24px;
+    background:radial-gradient(ellipse 120% 60% at 50% 0%, #21457d 0%, var(--bg) 62%) fixed;
+    font-family:"Trebuchet MS","Segoe UI",system-ui,sans-serif;
+    display:flex; align-items:center; justify-content:center;
+  }
+  main { width:100%; max-width:420px; }
+  .screen { display:none; flex-direction:column; align-items:center; gap:16px; }
+  .screen.on { display:flex; }
+  .emoji { font-size:72px; }
+  h1 { font-size:32px; color:var(--gold); line-height:1.15; }
+  h2 { font-size:26px; }
+  .sub { opacity:.8; font-size:17px; line-height:1.4; }
+  .fine { opacity:.6; font-size:14px; line-height:1.35; }
+  .err { color:#ff9a9a; min-height:1.2em; font-size:15px; }
+  input[type=text] {
+    width:100%; padding:16px; font-size:20px; border-radius:14px; text-align:center; letter-spacing:.12em;
+    border:2px solid #34508a; background:#101c43; color:#fff; outline:none; text-transform:uppercase;
+  }
+  input[type=text]:focus { border-color:var(--gold); }
+  button {
+    width:100%; padding:18px; font:inherit; font-size:21px; font-weight:700; border:0; border-radius:14px;
+    background:linear-gradient(135deg,var(--gold),#ffae3d); color:#2a1500;
+  }
+  button.green { background:linear-gradient(135deg,#3ddc84,var(--green)); color:#032313; }
+  button.ghost { background:none; color:#fff; border:2px solid #34508a; font-size:18px; padding:14px; }
+  button:active { transform:scale(.98); }
+  button:disabled { opacity:.5; }
+  .ball {
+    width:min(72vw,300px); aspect-ratio:1; border-radius:50%; overflow:hidden; position:relative;
+    box-shadow:0 0 0 12px #e63946, 0 0 40px 6px #ffd86b66;
+  }
+  .ball img { width:100%; height:100%; object-fit:cover; display:block; }
+  .ball::after { content:''; position:absolute; inset:0; background:radial-gradient(circle at 31% 23%, #ffffffc0 0, #fff0 26%); }
+  .spin { width:56px; height:56px; border-radius:50%; border:6px solid #34508a; border-top-color:var(--gold); animation:spin .9s linear infinite; }
+  @keyframes spin { to { transform:rotate(360deg); } }
+  input[type=file] { display:none; }
+  @media (prefers-reduced-motion:reduce) { .spin { animation-duration:3s; } }
+</style>
+</head>
+<body>
+<main>
+  <section id="s-intro" class="screen on">
+    <div class="emoji">🎄</div>
+    <h1>Попади на новогоднюю ёлку</h1>
+    <p class="sub">Сделайте селфи, и ваше фото повисит шариком на большом экране.</p>
+    <input id="room" type="text" maxlength="8" placeholder="Код ёлки" autocomplete="off" autocapitalize="characters" style="display:none">
+    <button id="shoot">📸 Сделать фото</button>
+    <button id="gallery" class="ghost">Выбрать из галереи</button>
+    <p id="err" class="err"></p>
+    <p class="fine">Фото появится на экране у всех гостей. После праздника оно удаляется с сервера.</p>
+  </section>
+
+  <section id="s-prev" class="screen">
+    <h2>Вот ваш шарик</h2>
+    <div class="ball"><img id="prev" alt="Предпросмотр"></div>
+    <button id="send" class="green">🎁 Отправить на ёлку</button>
+    <button id="retake" class="ghost">Переснять</button>
+    <p id="err2" class="err"></p>
+  </section>
+
+  <section id="s-wait" class="screen">
+    <div class="spin"></div>
+    <h2>Отправляем…</h2>
+  </section>
+
+  <section id="s-done" class="screen">
+    <div class="emoji">✨</div>
+    <h1>Готово!</h1>
+    <p class="sub">Смотрите на большой экран: ваш шарик сейчас появится на ёлке.</p>
+    <button id="again" class="ghost">Отправить ещё одно фото</button>
+  </section>
+</main>
+
+<input id="cam" type="file" accept="image/*" capture="user">
+<input id="gal" type="file" accept="image/*">
+
+<script>
+const $ = (s) => document.querySelector(s);
+const show = (n) => ['intro', 'prev', 'wait', 'done'].forEach((s) => $('#s-' + s).classList.toggle('on', s === n));
+
+let room = (new URLSearchParams(location.search).get('room') || '').trim().toUpperCase();
+if (!room) $('#room').style.display = 'block';
+
+let cid = '';
+try { cid = localStorage.getItem('tid') || ''; } catch (e) {}
+if (!cid) {
+  cid = (crypto.randomUUID && crypto.randomUUID()) || 'c' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+  try { localStorage.setItem('tid', cid); } catch (e) {}
+}
+
+let blob = null, previewUrl = '';
+
+// Центральный квадрат, 480×480, JPEG: быстро грузится даже на слабой сети
+async function toSquare(file) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const s = Math.min(img.naturalWidth, img.naturalHeight);
+    const c = document.createElement('canvas');
+    c.width = c.height = 480;
+    c.getContext('2d').drawImage(img, (img.naturalWidth - s) / 2, (img.naturalHeight - s) / 2, s, s, 0, 0, 480, 480);
+    return await new Promise((res, rej) => c.toBlob((b) => (b ? res(b) : rej(new Error('blob'))), 'image/jpeg', 0.82));
+  } finally { URL.revokeObjectURL(url); }
+}
+
+function pick(inputId) {
+  const typed = $('#room').value.trim().toUpperCase();
+  if (typed) room = typed;
+  if (!room) { $('#err').textContent = 'Введите код ёлки с экрана'; return; }
+  $('#err').textContent = '';
+  $(inputId).click();
+}
+$('#shoot').onclick = () => pick('#cam');
+$('#gallery').onclick = () => pick('#gal');
+$('#retake').onclick = () => $('#cam').click();
+$('#again').onclick = () => show('intro');
+
+async function onFile(e) {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    blob = await toSquare(f);
+  } catch (err) {
+    $('#err').textContent = 'Не удалось открыть фото. Попробуйте другое.';
+    return show('intro');
+  }
+  if (previewUrl) URL.revokeObjectURL(previewUrl);
+  previewUrl = URL.createObjectURL(blob);
+  $('#prev').src = previewUrl;
+  $('#err2').textContent = '';
+  show('prev');
+}
+$('#cam').onchange = onFile;
+$('#gal').onchange = onFile;
+
+$('#send').onclick = async () => {
+  show('wait');
+  try {
+    const r = await fetch('/api/tree/' + encodeURIComponent(room) + '/photo', {
+      method: 'POST', headers: { 'Content-Type': 'image/jpeg', 'X-Client': cid }, body: blob,
+    });
+    if (r.status === 404) throw new Error('Ёлка не найдена. Проверьте код.');
+    if (r.status === 429) throw new Error('С одного телефона можно отправить не больше двух фото.');
+    if (!r.ok) throw new Error('Не удалось отправить. Нажмите ещё раз.');
+    show('done');
+  } catch (err) {
+    $('#err2').textContent = err.message === 'Failed to fetch' ? 'Нет связи. Нажмите ещё раз.' : err.message;
+    show('prev');
+  }
+};
+</script>
+</body>
+</html>
